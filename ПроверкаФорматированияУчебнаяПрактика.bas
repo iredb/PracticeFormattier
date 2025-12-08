@@ -1,32 +1,26 @@
 Attribute VB_Name = "NewMacros"
 Option Explicit
 
-' Константа стиля нумерации страниц "арабские цифры"
 Const wdPageNumberArabic As Long = 0
-' Максимальная длина фрагмента текста абзаца в отчёте
 Const MAX_PREVIEW_LEN As Long = 80
 
-' ===================== ТОЧКА ВХОДА =====================
 
 Public Sub ПроверкаСоответствияОтчетаПрактике()
     Dim doc As Document
-    Dim issues As String          ' все найденные нарушения в виде текста
+    Dim issues As String
 
     Set doc = ActiveDocument
     issues = ""
 
-    ' Пересчитать разбиение на страницы
     doc.Repaginate
 
     On Error GoTo ErrHandler
 
-    ' --- Проверки ---
     CheckDocumentLength doc, issues
     CheckPageSetup doc, issues
     CheckPageNumbers doc, issues
     CheckParagraphFormatting doc, issues
 
-    ' --- Формирование отчёта ---
     Dim report As Document
     Dim rng As Range
     Dim lines() As String
@@ -43,10 +37,8 @@ Public Sub ПроверкаСоответствияОтчетаПрактике(
     If issues = "" Then
         rng.InsertAfter vbCrLf & "Нарушений не найдено. Кажется, всё ок :)" & vbCrLf
     Else
-        ' разбиваем накопленную строку на отдельные нарушения
         lines = Split(issues, vbCrLf)
 
-        ' считаем только непустые строки
         Dim count As Long
         For i = LBound(lines) To UBound(lines)
             If Trim$(lines(i)) <> "" Then count = count + 1
@@ -72,21 +64,24 @@ ErrHandler:
            vbCritical, "Ошибка макроса"
 End Sub
 
-
-' ===================== ВСПОМОГАТЕЛЬНОЕ =====================
-
-' Добавление строки в общий текст нарушений
 Private Sub AddIssue(ByRef issues As String, ByVal text As String)
     If issues <> "" Then issues = issues & vbCrLf
     issues = issues & text
 End Sub
 
-' Нормализация текста абзаца для отчёта
 Private Function NormalizeParagraphText(ByVal fullText As String) As String
     Dim txt As String
     txt = Replace$(fullText, vbCr, " ")
     txt = Replace$(txt, vbLf, " ")
     txt = Replace$(txt, vbTab, " ")
+    txt = Trim$(txt)
+
+    txt = Replace(txt, "[Неверный шрифт]", "")
+    txt = Replace(txt, "[Неверный размер шрифта]", "")
+    txt = Replace(txt, "[Неверный межстрочный интервал]", "")
+    txt = Replace(txt, "[Неверное выравнивание]", "")
+    txt = Replace(txt, "[Нет красной строки]", "")
+
     txt = Trim$(txt)
 
     If Len(txt) > MAX_PREVIEW_LEN Then
@@ -96,7 +91,6 @@ Private Function NormalizeParagraphText(ByVal fullText As String) As String
     NormalizeParagraphText = txt
 End Function
 
-' Формирование сообщения о нарушении в абзаце
 Private Sub AddParagraphIssue(ByRef issues As String, _
                               ByVal pageNum As Long, _
                               ByVal paraIndex As Long, _
@@ -113,8 +107,9 @@ Private Sub AddParagraphIssue(ByRef issues As String, _
     AddIssue issues, msg
 End Sub
 
-
-' ===================== 1. ОБЪЕМ ДОКУМЕНТА =====================
+Private Sub AppendParaNote(ByRef note As String, ByVal shortLabel As String)
+    note = note & "[" & shortLabel & "]"
+End Sub
 
 Private Sub CheckDocumentLength(ByVal doc As Document, ByRef issues As String)
     Dim pages As Long
@@ -125,24 +120,18 @@ Private Sub CheckDocumentLength(ByVal doc As Document, ByRef issues As String)
     End If
 End Sub
 
-
-' ===================== 2. ПАРАМЕТРЫ СТРАНИЦЫ =====================
-
 Private Sub CheckPageSetup(ByVal doc As Document, ByRef issues As String)
     Dim ps As PageSetup
     Set ps = doc.PageSetup
 
-    ' Формат A4
     If ps.PaperSize <> wdPaperA4 Then
         AddIssue issues, "Документ: формат бумаги должен быть A4."
     End If
 
-    ' Ориентация книжная
     If ps.Orientation <> wdOrientPortrait Then
         AddIssue issues, "Документ: ориентация страницы должна быть книжной."
     End If
 
-    ' Поля 20 мм (2 см) с небольшим допуском
     Dim expectedMargin As Single
     expectedMargin = CentimetersToPoints(2)  ' 20 мм
 
@@ -156,9 +145,6 @@ Private Sub CheckPageSetup(ByVal doc As Document, ByRef issues As String)
     End If
 End Sub
 
-
-' ===================== 3. НУМЕРАЦИЯ СТРАНИЦ =====================
-
 Private Sub CheckPageNumbers(ByVal doc As Document, ByRef issues As String)
     Dim sec As Section
     Dim hasNumbers As Boolean
@@ -168,7 +154,6 @@ Private Sub CheckPageNumbers(ByVal doc As Document, ByRef issues As String)
 
     Set firstSection = doc.Sections(1)
 
-    ' Есть ли вообще номера страниц
     For Each sec In doc.Sections
         If sec.Footers(wdHeaderFooterPrimary).PageNumbers.count > 0 _
            Or sec.Headers(wdHeaderFooterPrimary).PageNumbers.count > 0 Then
@@ -182,12 +167,10 @@ Private Sub CheckPageNumbers(ByVal doc As Document, ByRef issues As String)
         Exit Sub
     End If
 
-    ' Особый колонтитул для первой страницы (чтобы титул был без номера)
     If Not firstSection.PageSetup.DifferentFirstPageHeaderFooter Then
         AddIssue issues, "Документ: для первой страницы не включен параметр 'Особый колонтитул для первой страницы' (нужно, чтобы титульный лист был без номера)."
     End If
 
-    ' Стиль нумерации (арабские цифры)
     Dim pn As PageNumbers
     Set pn = firstSection.Footers(wdHeaderFooterPrimary).PageNumbers
     If pn.count > 0 Then
@@ -196,9 +179,6 @@ Private Sub CheckPageNumbers(ByVal doc As Document, ByRef issues As String)
         End If
     End If
 End Sub
-
-
-' ===================== 4. АБЗАЦЫ: ШРИФТ / ИНТЕРВАЛ / ВЫРАВНИВАНИЕ / ОТСТУП =====================
 
 Private Sub CheckParagraphFormatting(ByVal doc As Document, ByRef issues As String)
     Dim mainRange As Range
@@ -214,8 +194,13 @@ Private Sub CheckParagraphFormatting(ByVal doc As Document, ByRef issues As Stri
     Dim lsRule As WdLineSpacing
     Dim firstIndent As Single
     Dim fullText As String
+    Dim styleName As String
+    Dim isHeadingOrToc As Boolean
+    Dim isList As Boolean
+    Dim isCaption As Boolean
 
-    ' Берём только основной текст документа (без колонтитулов, сносок и т.п.)
+    Dim paraNotes As String
+
     Set mainRange = doc.StoryRanges(wdMainTextStory)
 
     paraIndex = 0
@@ -223,20 +208,28 @@ Private Sub CheckParagraphFormatting(ByVal doc As Document, ByRef issues As Stri
     For Each para In mainRange.Paragraphs
         Set r = para.Range
 
-        ' Пропускаем пустые параграфы
         If Trim$(r.text) = "" Then GoTo NextPara
 
         paraIndex = paraIndex + 1
         fullText = r.text
+        paraNotes = ""
 
-        ' Номер страницы (для фильтрации титула и для отчёта)
         pageNum = r.Information(wdActiveEndAdjustedPageNumber)
-        If pageNum = 1 Then GoTo NextPara   ' титульник не проверяем
+        If pageNum = 1 Then GoTo NextPara
 
-        ' Пропускаем абзацы внутри таблиц
         If r.Information(wdWithInTable) <> 0 Then GoTo NextPara
 
-        ' Берём формат по первому слову абзаца
+        styleName = LCase$(para.Style.NameLocal)
+
+        isHeadingOrToc = (InStr(styleName, "заголовок") > 0) _
+                         Or (InStr(styleName, "heading") > 0) _
+                         Or (InStr(styleName, "toc") > 0)
+
+        isCaption = (InStr(styleName, "подпись") > 0) _
+                    Or (InStr(styleName, "caption") > 0)
+
+        isList = (para.Range.ListFormat.ListType <> wdListNoNumbering)
+
         If para.Range.Words.count > 0 Then
             Set sample = para.Range.Words(1)
         Else
@@ -249,39 +242,61 @@ Private Sub CheckParagraphFormatting(ByVal doc As Document, ByRef issues As Stri
         lsRule = para.LineSpacingRule
         firstIndent = para.FirstLineIndent
 
-        ' Шрифт Times New Roman
+        ' --- ШРИФТ ---
         If fontName <> "" Then
             If InStr(1, LCase$(fontName), "times new roman", vbTextCompare) = 0 Then
+                AppendParaNote paraNotes, "Неверный шрифт"
                 AddParagraphIssue issues, pageNum, paraIndex, fullText, _
                     "шрифт должен быть Times New Roman (сейчас '" & fontName & "')."
             End If
         End If
 
-        ' Размер 12–14 pt
+        ' --- РАЗМЕР ШРИФТА 12–14 pt ---
         If size >= 1 And size < 1000 Then
             If size < 12 Or size > 14 Then
+                AppendParaNote paraNotes, "Неверный размер шрифта"
                 AddParagraphIssue issues, pageNum, paraIndex, fullText, _
                     "размер шрифта должен быть 12–14 pt (сейчас " & size & ")."
             End If
         End If
 
-        ' Межстрочный интервал 1,5
+        ' --- МЕЖСТРОЧНЫЙ ИНТЕРВАЛ 1,5 ---
         If lsRule <> wdLineSpace1pt5 Then
+            AppendParaNote paraNotes, "Неверный межстрочный интервал"
             AddParagraphIssue issues, pageNum, paraIndex, fullText, _
                 "межстрочный интервал должен быть 1,5."
         End If
 
-        ' Выравнивание по ширине
+        ' --- ВЫРАВНИВАНИЕ ПО ШИРИНЕ ---
         If align <> wdAlignParagraphJustify Then
+            AppendParaNote paraNotes, "Неверное выравнивание"
             AddParagraphIssue issues, pageNum, paraIndex, fullText, _
                 "текст должен быть выровнен по ширине."
         End If
 
-        ' Красная строка
-        If firstIndent <= 0 Then
-            AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                "отсутствует абзацный отступ (красная строка)."
+        ' --- КРАСНАЯ СТРОКА ---
+        If Not isHeadingOrToc And Not isList And Not isCaption Then
+            If firstIndent <= 0 Then
+                AppendParaNote paraNotes, "Нет красной строки"
+                AddParagraphIssue issues, pageNum, paraIndex, fullText, _
+                    "отсутствует абзацный отступ (красная строка)."
+            End If
         End If
+
+                ' --- ПРИМЕНЯЕМ ПОДСВЕТКУ/КОММЕНТАРИИ В ТЕКСТЕ ---
+        If paraNotes <> "" Then
+            Dim rHighlight As Range
+            Dim rInsert As Range
+
+            Set rHighlight = para.Range
+            rHighlight.HighlightColorIndex = wdYellow
+
+            Set rInsert = para.Range
+            rInsert.MoveEnd wdCharacter, -1
+            rInsert.Collapse wdCollapseEnd
+            rInsert.InsertAfter " " & paraNotes
+        End If
+
 
 NextPara:
     Next para
