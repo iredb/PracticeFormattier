@@ -1,305 +1,532 @@
-Attribute VB_Name = "NewMacros"
+Attribute VB_Name = "Checker"
 Option Explicit
 
-Const wdPageNumberArabic As Long = 0
-Const MAX_PREVIEW_LEN As Long = 80
+Const MaxPreviewLength As Long = 80
+Const EnDashMarker As String = "� "
+Const ReferencesHeadingText As String = "������ ����������"
+Const PageNumberArabic As Long = 0
 
+' ==========================================================
+' ENTRY POINT
+' ==========================================================
 
-Public Sub ПроверкаСоответствияОтчетаПрактике()
-    Dim doc As Document
-    Dim issues As String
+Public Sub ValidateReportFormatting()
 
-    Set doc = ActiveDocument
-    issues = ""
+    Dim sourceDocument As Document
+    Dim validationOutput As String
+    Dim reportDocument As Document
+    Dim reportRange As Range
 
-    doc.Repaginate
+    Set sourceDocument = ActiveDocument
+    sourceDocument.Repaginate
+    validationOutput = ""
 
-    On Error GoTo ErrHandler
+    On Error GoTo ValidationErrorHandler
 
-    CheckDocumentLength doc, issues
-    CheckPageSetup doc, issues
-    CheckPageNumbers doc, issues
-    CheckParagraphFormatting doc, issues
+    Call CheckDocumentLength(sourceDocument, validationOutput)
+    Call CheckPageSetupParameters(sourceDocument, validationOutput)
+    Call CheckPageNumbering(sourceDocument, validationOutput)
+    Call CheckParagraphFormattingRules(sourceDocument, validationOutput)
+    Call CheckDashStyleLists(sourceDocument, validationOutput)
+    Call CheckForbiddenBoldUsage(sourceDocument, validationOutput)
+    Call CheckReferencesHeadingStyle(sourceDocument, validationOutput)
 
-    Dim report As Document
-    Dim rng As Range
-    Dim lines() As String
-    Dim i As Long
+    Set reportDocument = Documents.Add
+    Set reportRange = reportDocument.Range
 
-    Set report = Documents.Add
-    Set rng = report.Range
+    reportRange.text = _
+        "Report Formatting Validation" & vbCrLf & _
+        String(50, "-") & vbCrLf & vbCrLf & _
+        "Source document: " & sourceDocument.Name & vbCrLf & _
+        "Validation date: " & Format(Now, "dd.mm.yyyy HH:nn") & vbCrLf
 
-    rng.text = "Отчет проверки оформления отчета по практике" & vbCrLf & _
-               String(50, "-") & vbCrLf & vbCrLf & _
-               "Исходный документ: " & doc.Name & vbCrLf & _
-               "Дата проверки: " & Format(Now, "dd.mm.yyyy HH:nn") & vbCrLf
+    If validationOutput = "" Then
 
-    If issues = "" Then
-        rng.InsertAfter vbCrLf & "Нарушений не найдено. Кажется, всё ок :)" & vbCrLf
+        reportRange.InsertAfter vbCrLf & "No issues found." & vbCrLf
+
     Else
-        lines = Split(issues, vbCrLf)
+        Dim issueLines() As String
+        Dim issueIndex As Long
+        Dim nonEmptyIssueCount As Long
+        Dim enumerationNumber As Long
 
-        Dim count As Long
-        For i = LBound(lines) To UBound(lines)
-            If Trim$(lines(i)) <> "" Then count = count + 1
-        Next i
+        issueLines = Split(validationOutput, vbCrLf)
 
-        rng.InsertAfter "Общее количество нарушений: " & count & vbCrLf & vbCrLf
+        For issueIndex = LBound(issueLines) To UBound(issueLines)
+            If Trim$(issueLines(issueIndex)) <> "" Then _
+                nonEmptyIssueCount = nonEmptyIssueCount + 1
+        Next issueIndex
 
-        Dim num As Long
-        For i = LBound(lines) To UBound(lines)
-            If Trim$(lines(i)) <> "" Then
-                num = num + 1
-                rng.Collapse wdCollapseEnd
-                rng.InsertAfter CStr(num) & ". " & lines(i) & vbCrLf
+        reportRange.InsertAfter _
+            "Total violations: " & nonEmptyIssueCount & vbCrLf & vbCrLf
+
+        For issueIndex = LBound(issueLines) To UBound(issueLines)
+            If Trim$(issueLines(issueIndex)) <> "" Then
+                enumerationNumber = enumerationNumber + 1
+                reportRange.Collapse wdCollapseEnd
+                reportRange.InsertAfter _
+                    CStr(enumerationNumber) & ". " & issueLines(issueIndex) & vbCrLf
             End If
-        Next i
+        Next issueIndex
     End If
 
-    report.Activate
+    reportDocument.Activate
     Exit Sub
 
-ErrHandler:
-    MsgBox "Во время проверки произошла ошибка: " & Err.description, _
-           vbCritical, "Ошибка макроса"
+ValidationErrorHandler:
+    MsgBox "Error occurred: " & Err.description, vbCritical, "Validation Error"
 End Sub
 
-Private Sub AddIssue(ByRef issues As String, ByVal text As String)
-    If issues <> "" Then issues = issues & vbCrLf
-    issues = issues & text
+' ==========================================================
+' UTILITIES
+' ==========================================================
+
+Private Sub AppendIssue(ByRef validationOutput As String, ByVal message As String)
+    If validationOutput <> "" Then validationOutput = validationOutput & vbCrLf
+    validationOutput = validationOutput & message
 End Sub
 
-Private Function NormalizeParagraphText(ByVal fullText As String) As String
-    Dim txt As String
-    txt = Replace$(fullText, vbCr, " ")
-    txt = Replace$(txt, vbLf, " ")
-    txt = Replace$(txt, vbTab, " ")
-    txt = Trim$(txt)
+Private Function NormalizeParagraphText(ByVal paragraphText As String) As String
 
-    txt = Replace(txt, "[Неверный шрифт]", "")
-    txt = Replace(txt, "[Неверный размер шрифта]", "")
-    txt = Replace(txt, "[Неверный межстрочный интервал]", "")
-    txt = Replace(txt, "[Неверное выравнивание]", "")
-    txt = Replace(txt, "[Нет красной строки]", "")
+    paragraphText = Replace$(paragraphText, vbCr, " ")
+    paragraphText = Replace$(paragraphText, vbLf, " ")
+    paragraphText = Replace$(paragraphText, vbTab, " ")
+    paragraphText = Trim$(paragraphText)
 
-    txt = Trim$(txt)
-
-    If Len(txt) > MAX_PREVIEW_LEN Then
-        txt = Left$(txt, MAX_PREVIEW_LEN) & "..."
+    If Len(paragraphText) > MaxPreviewLength Then
+        paragraphText = Left$(paragraphText, MaxPreviewLength) & "..."
     End If
 
-    NormalizeParagraphText = txt
+    NormalizeParagraphText = paragraphText
 End Function
 
-Private Sub AddParagraphIssue(ByRef issues As String, _
-                              ByVal pageNum As Long, _
-                              ByVal paraIndex As Long, _
-                              ByVal fullText As String, _
-                              ByVal violation As String)
+Private Sub AddParagraphIssue(ByRef validationOutput As String, _
+                              ByVal pageNumber As Long, _
+                              ByVal paragraphIndex As Long, _
+                              ByVal paragraphText As String, _
+                              ByVal message As String)
 
-    Dim txt As String
-    txt = NormalizeParagraphText(fullText)
+    Dim preview As String
+    preview = NormalizeParagraphText(paragraphText)
 
-    Dim msg As String
-    msg = "Стр. " & pageNum & ", абзац " & paraIndex & ": " & violation & _
-          " Текст: """ & txt & """"
-
-    AddIssue issues, msg
+    Call AppendIssue(validationOutput, _
+        "Page " & pageNumber & _
+        ", paragraph " & paragraphIndex & _
+        ": " & message & _
+        " Text: """ & preview & """")
 End Sub
 
-Private Sub AppendParaNote(ByRef note As String, ByVal shortLabel As String)
-    note = note & "[" & shortLabel & "]"
+' ==========================================================
+' VIOLATION MARKING INSIDE DOCUMENT
+' ==========================================================
+
+Private Sub AppendViolationLabel(ByRef violationLabels As String, ByVal labelText As String)
+    violationLabels = violationLabels & "[" & labelText & "]"
 End Sub
 
-Private Sub CheckDocumentLength(ByVal doc As Document, ByRef issues As String)
-    Dim pages As Long
-    pages = doc.ComputeStatistics(wdStatisticPages)
+Private Sub FlagParagraphViolation(ByVal paragraphRange As Range, ByVal violationLabels As String)
 
-    If pages < 10 Or pages > 15 Then
-        AddIssue issues, "Документ: объем отчета должен быть 10–15 страниц. Сейчас: " & pages & "."
+    If violationLabels = "" Then Exit Sub
+
+    Dim highlightRange As Range
+    Dim insertRange As Range
+
+    Set highlightRange = paragraphRange
+    highlightRange.HighlightColorIndex = wdYellow
+
+    Set insertRange = paragraphRange
+    insertRange.MoveEnd wdCharacter, -1
+    insertRange.Collapse wdCollapseEnd
+
+    insertRange.InsertAfter " " & violationLabels
+End Sub
+
+' ==========================================================
+' DOCUMENT LENGTH CHECK
+' ==========================================================
+
+Private Sub CheckDocumentLength(ByVal targetDocument As Document, _
+                                ByRef validationOutput As String)
+
+    Dim totalPageCount As Long
+    totalPageCount = targetDocument.ComputeStatistics(wdStatisticPages)
+
+    If totalPageCount < 10 Or totalPageCount > 15 Then
+        Call AppendIssue(validationOutput, _
+            "Document length must be from 10 to 15 pages. Current: " & totalPageCount & ".")
     End If
 End Sub
 
-Private Sub CheckPageSetup(ByVal doc As Document, ByRef issues As String)
-    Dim ps As PageSetup
-    Set ps = doc.PageSetup
 
-    If ps.PaperSize <> wdPaperA4 Then
-        AddIssue issues, "Документ: формат бумаги должен быть A4."
+' ==========================================================
+' PAGE SETUP CHECK
+' ==========================================================
+
+Private Sub CheckPageSetupParameters(ByVal targetDocument As Document, _
+                                     ByRef validationOutput As String)
+
+    Dim pageSetupObject As PageSetup
+    Dim requiredMargin As Single
+    Const marginTolerance As Single = 1
+
+    Set pageSetupObject = targetDocument.PageSetup
+    requiredMargin = CentimetersToPoints(2)
+
+    If pageSetupObject.PaperSize <> wdPaperA4 Then
+        Call AppendIssue(validationOutput, "Paper size must be A4.")
     End If
 
-    If ps.Orientation <> wdOrientPortrait Then
-        AddIssue issues, "Документ: ориентация страницы должна быть книжной."
+    If pageSetupObject.Orientation <> wdOrientPortrait Then
+        Call AppendIssue(validationOutput, "Page orientation must be portrait.")
     End If
 
-    Dim expectedMargin As Single
-    expectedMargin = CentimetersToPoints(2)  ' 20 мм
+    If Abs(pageSetupObject.TopMargin - requiredMargin) > marginTolerance _
+        Or Abs(pageSetupObject.BottomMargin - requiredMargin) > marginTolerance _
+        Or Abs(pageSetupObject.LeftMargin - requiredMargin) > marginTolerance _
+        Or Abs(pageSetupObject.RightMargin - requiredMargin) > marginTolerance Then
 
-    Const TOL As Single = 1 ' допуск в пунктах
-
-    If Abs(ps.TopMargin - expectedMargin) > TOL _
-       Or Abs(ps.BottomMargin - expectedMargin) > TOL _
-       Or Abs(ps.LeftMargin - expectedMargin) > TOL _
-       Or Abs(ps.RightMargin - expectedMargin) > TOL Then
-        AddIssue issues, "Документ: поля должны быть по 20 мм (2 см) со всех сторон."
+        Call AppendIssue(validationOutput, _
+            "Margins must be exactly 20 mm on all sides.")
     End If
 End Sub
 
-Private Sub CheckPageNumbers(ByVal doc As Document, ByRef issues As String)
-    Dim sec As Section
-    Dim hasNumbers As Boolean
+' ==========================================================
+' PAGE NUMBERING CHECK
+' ==========================================================
+
+Private Sub CheckPageNumbering(ByVal targetDocument As Document, _
+                               ByRef validationOutput As String)
+
+    Dim documentSection As Section
     Dim firstSection As Section
+    Dim pageNumbersExist As Boolean
+    Dim pageNumbersCollection As PageNumbers
 
-    If doc.Sections.count = 0 Then Exit Sub
+    Set firstSection = targetDocument.Sections(1)
 
-    Set firstSection = doc.Sections(1)
+    For Each documentSection In targetDocument.Sections
+        If documentSection.Footers(wdHeaderFooterPrimary).PageNumbers.count > 0 _
+           Or documentSection.Headers(wdHeaderFooterPrimary).PageNumbers.count > 0 Then
 
-    For Each sec In doc.Sections
-        If sec.Footers(wdHeaderFooterPrimary).PageNumbers.count > 0 _
-           Or sec.Headers(wdHeaderFooterPrimary).PageNumbers.count > 0 Then
-            hasNumbers = True
+            pageNumbersExist = True
             Exit For
         End If
-    Next sec
+    Next documentSection
 
-    If Not hasNumbers Then
-        AddIssue issues, "Документ: отсутствует нумерация страниц."
+    If Not pageNumbersExist Then
+        Call AppendIssue(validationOutput, "Page numbering not found.")
         Exit Sub
     End If
 
     If Not firstSection.PageSetup.DifferentFirstPageHeaderFooter Then
-        AddIssue issues, "Документ: для первой страницы не включен параметр 'Особый колонтитул для первой страницы' (нужно, чтобы титульный лист был без номера)."
+        Call AppendIssue(validationOutput, _
+            "First page must not show page number (DifferentFirstPageHeaderFooter).")
     End If
 
-    Dim pn As PageNumbers
-    Set pn = firstSection.Footers(wdHeaderFooterPrimary).PageNumbers
-    If pn.count > 0 Then
-        If pn.NumberStyle <> wdPageNumberArabic Then
-            AddIssue issues, "Документ: номера страниц должны быть арабскими цифрами."
+    Set pageNumbersCollection = firstSection.Footers(wdHeaderFooterPrimary).PageNumbers
+
+    If pageNumbersCollection.count > 0 Then
+        If pageNumbersCollection.NumberStyle <> PageNumberArabic Then
+            Call AppendIssue(validationOutput, "Page numbers must be Arabic numerals.")
         End If
     End If
 End Sub
 
-Private Sub CheckParagraphFormatting(ByVal doc As Document, ByRef issues As String)
-    Dim mainRange As Range
-    Dim para As Paragraph
-    Dim r As Range
-    Dim pageNum As Long
-    Dim paraIndex As Long
+' ==========================================================
+' PARAGRAPH FORMAT CHECK
+' ==========================================================
 
-    Dim sample As Range
-    Dim fontName As String
-    Dim size As Single
-    Dim align As WdParagraphAlignment
-    Dim lsRule As WdLineSpacing
-    Dim firstIndent As Single
-    Dim fullText As String
-    Dim styleName As String
-    Dim isHeadingOrToc As Boolean
-    Dim isList As Boolean
-    Dim isCaption As Boolean
+Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
+                                          ByRef validationOutput As String)
 
-    Dim paraNotes As String
+    Dim documentStory As Range
+    Dim paragraphObject As Paragraph
+    Dim paragraphRange As Range
+    Dim paragraphIndex As Long
 
-    Set mainRange = doc.StoryRanges(wdMainTextStory)
+    Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
 
-    paraIndex = 0
+    For Each paragraphObject In documentStory.Paragraphs
 
-    For Each para In mainRange.Paragraphs
-        Set r = para.Range
+        paragraphIndex = paragraphIndex + 1
+        Set paragraphRange = paragraphObject.Range
 
-        If Trim$(r.text) = "" Then GoTo NextPara
+        Dim pageNumber As Long
+        Dim paragraphText As String
+        Dim styleName As String
+        Dim sampleTextRange As Range
+        Dim fontName As String
+        Dim fontSize As Single
+        Dim alignment As Long
+        Dim spacingRule As Long
+        Dim firstLineIndent As Single
+        Dim isHeading As Boolean
+        Dim violationLabels As String
 
-        paraIndex = paraIndex + 1
-        fullText = r.text
-        paraNotes = ""
+        violationLabels = ""
+        paragraphText = paragraphRange.text
 
-        pageNum = r.Information(wdActiveEndAdjustedPageNumber)
-        If pageNum = 1 Then GoTo NextPara
+        If Trim$(paragraphText) = "" Then GoTo NextParagraph
 
-        If r.Information(wdWithInTable) <> 0 Then GoTo NextPara
+        pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
+        If pageNumber = 1 Then GoTo NextParagraph
 
-        styleName = LCase$(para.Style.NameLocal)
+        If paragraphRange.Information(wdWithInTable) <> 0 Then GoTo NextParagraph
 
-        isHeadingOrToc = (InStr(styleName, "заголовок") > 0) _
-                         Or (InStr(styleName, "heading") > 0) _
-                         Or (InStr(styleName, "toc") > 0)
+        styleName = LCase$(paragraphObject.Style.NameLocal)
+        isHeading = (InStr(LCase$(styleName), "heading") > 0) _
+                    Or (InStr(styleName, "heading") > 0)
 
-        isCaption = (InStr(styleName, "подпись") > 0) _
-                    Or (InStr(styleName, "caption") > 0)
-
-        isList = (para.Range.ListFormat.ListType <> wdListNoNumbering)
-
-        If para.Range.Words.count > 0 Then
-            Set sample = para.Range.Words(1)
+        If paragraphRange.Words.count > 0 Then
+            Set sampleTextRange = paragraphRange.Words(1)
         Else
-            Set sample = para.Range
+            Set sampleTextRange = paragraphRange
         End If
 
-        fontName = sample.Font.Name
-        size = sample.Font.size
-        align = para.Alignment
-        lsRule = para.LineSpacingRule
-        firstIndent = para.FirstLineIndent
+        fontName = sampleTextRange.Font.Name
+        fontSize = sampleTextRange.Font.size
+        alignment = paragraphObject.alignment
+        spacingRule = paragraphObject.LineSpacingRule
+        firstLineIndent = paragraphObject.firstLineIndent
 
-        ' --- ШРИФТ ---
-        If fontName <> "" Then
-            If InStr(1, LCase$(fontName), "times new roman", vbTextCompare) = 0 Then
-                AppendParaNote paraNotes, "Неверный шрифт"
-                AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                    "шрифт должен быть Times New Roman (сейчас '" & fontName & "')."
+        ' FONT NAME
+        If InStr(LCase$(fontName), "times new roman") = 0 Then
+            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                   paragraphText, "Font must be Times New Roman.")
+            Call AppendViolationLabel(violationLabels, "WrongFont")
+        End If
+
+        ' FONT SIZE
+        If fontSize < 12 Or fontSize > 14 Then
+            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                   paragraphText, "Font size must be from 12 to 14.")
+            Call AppendViolationLabel(violationLabels, "WrongSize")
+        End If
+
+        ' LINE SPACING
+        If spacingRule <> wdLineSpace1pt5 Then
+            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                   paragraphText, "Line spacing must be 1.5.")
+            Call AppendViolationLabel(violationLabels, "WrongSpacing")
+        End If
+
+        ' JUSTIFICATION
+        If alignment <> wdAlignParagraphJustify Then
+            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                   paragraphText, "Paragraph must be justified.")
+            Call AppendViolationLabel(violationLabels, "NotJustified")
+        End If
+
+        ' FIRST LINE INDENT
+        If Not isHeading Then
+            If firstLineIndent <= 0 Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "First-line indent is missing.")
+                Call AppendViolationLabel(violationLabels, "NoIndent")
             End If
         End If
 
-        ' --- РАЗМЕР ШРИФТА 12–14 pt ---
-        If size >= 1 And size < 1000 Then
-            If size < 12 Or size > 14 Then
-                AppendParaNote paraNotes, "Неверный размер шрифта"
-                AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                    "размер шрифта должен быть 12–14 pt (сейчас " & size & ")."
-            End If
-        End If
+        ' APPLY MARKING
+        Call FlagParagraphViolation(paragraphRange, violationLabels)
 
-        ' --- МЕЖСТРОЧНЫЙ ИНТЕРВАЛ 1,5 ---
-        If lsRule <> wdLineSpace1pt5 Then
-            AppendParaNote paraNotes, "Неверный межстрочный интервал"
-            AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                "межстрочный интервал должен быть 1,5."
-        End If
-
-        ' --- ВЫРАВНИВАНИЕ ПО ШИРИНЕ ---
-        If align <> wdAlignParagraphJustify Then
-            AppendParaNote paraNotes, "Неверное выравнивание"
-            AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                "текст должен быть выровнен по ширине."
-        End If
-
-        ' --- КРАСНАЯ СТРОКА ---
-        If Not isHeadingOrToc And Not isList And Not isCaption Then
-            If firstIndent <= 0 Then
-                AppendParaNote paraNotes, "Нет красной строки"
-                AddParagraphIssue issues, pageNum, paraIndex, fullText, _
-                    "отсутствует абзацный отступ (красная строка)."
-            End If
-        End If
-
-                ' --- ПРИМЕНЯЕМ ПОДСВЕТКУ/КОММЕНТАРИИ В ТЕКСТЕ ---
-        If paraNotes <> "" Then
-            Dim rHighlight As Range
-            Dim rInsert As Range
-
-            Set rHighlight = para.Range
-            rHighlight.HighlightColorIndex = wdYellow
-
-            Set rInsert = para.Range
-            rInsert.MoveEnd wdCharacter, -1
-            rInsert.Collapse wdCollapseEnd
-            rInsert.InsertAfter " " & paraNotes
-        End If
-
-
-NextPara:
-    Next para
+NextParagraph:
+    Next paragraphObject
 End Sub
+
+' ==========================================================
+' LIST CHECK
+' ==========================================================
+
+Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
+                                ByRef validationOutput As String)
+
+    Dim documentStory As Range
+    Dim paragraphObject As Paragraph
+    Dim paragraphRange As Range
+    Dim paragraphIndex As Long
+    Dim previousWasList As Boolean
+
+    previousWasList = False
+    Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
+
+    For Each paragraphObject In documentStory.Paragraphs
+
+        paragraphIndex = paragraphIndex + 1
+        Set paragraphRange = paragraphObject.Range
+
+        Dim paragraphText As String
+        Dim pageNumber As Long
+        Dim violationLabels As String
+        Dim isList As Boolean
+
+        violationLabels = ""
+        paragraphText = Trim$(paragraphRange.text)
+        pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
+
+        If pageNumber = 1 Then GoTo NextParagraph
+
+        If paragraphText = "" Then
+            If previousWasList Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "Empty line inside list.")
+                Call AppendViolationLabel(violationLabels, "EmptyInsideList")
+                Call FlagParagraphViolation(paragraphRange, violationLabels)
+            End If
+            previousWasList = False
+            GoTo NextParagraph
+        End If
+
+        isList = (Left$(paragraphText, Len(EnDashMarker)) = EnDashMarker)
+
+        If isList Then
+
+            Dim contentAfterDash As String
+            contentAfterDash = Mid$(paragraphText, Len(EnDashMarker) + 1)
+
+            If contentAfterDash = "" Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "List item has no content.")
+                Call AppendViolationLabel(violationLabels, "EmptyListItem")
+            End If
+
+            previousWasList = True
+
+        Else
+
+            If previousWasList Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "List interrupted by normal paragraph.")
+                Call AppendViolationLabel(violationLabels, "BrokenList")
+            End If
+
+            If Left$(paragraphText, 2) = "� " _
+               Or Left$(paragraphText, 2) = "- " _
+               Or Left$(paragraphText, 3) = "� " _
+               Or Left$(paragraphText, 2) = ". " Then
+
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "Invalid list marker. Only en-dash is allowed.")
+                Call AppendViolationLabel(violationLabels, "InvalidMarker")
+            End If
+
+            previousWasList = False
+        End If
+
+        Call FlagParagraphViolation(paragraphRange, violationLabels)
+
+NextParagraph:
+    Next paragraphObject
+End Sub
+
+' ==========================================================
+' BOLD CHECK
+' ==========================================================
+
+Private Sub CheckForbiddenBoldUsage(ByVal targetDocument As Document, _
+                                    ByRef validationOutput As String)
+
+    Dim documentStory As Range
+    Dim paragraphObject As Paragraph
+    Dim paragraphRange As Range
+    Dim paragraphIndex As Long
+
+    Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
+
+    For Each paragraphObject In documentStory.Paragraphs
+
+        paragraphIndex = paragraphIndex + 1
+        Set paragraphRange = paragraphObject.Range
+
+        Dim paragraphText As String
+        Dim pageNumber As Long
+        Dim styleName As String
+        Dim violationLabels As String
+        Dim charIndex As Long
+
+        violationLabels = ""
+        paragraphText = Trim$(paragraphRange.text)
+
+        If paragraphText = "" Then GoTo NextParagraph
+
+        pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
+        If pageNumber = 1 Then GoTo NextParagraph
+
+        styleName = LCase$(paragraphObject.Style.NameLocal)
+        If InStr(LCase$(styleName), "heading") > 0 Or InStr(styleName, "heading") > 0 Then _
+            GoTo NextParagraph
+
+        For charIndex = 1 To paragraphRange.Characters.count
+            If paragraphRange.Characters(charIndex).Font.Bold = True Then
+
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "Bold text is forbidden outside headings.")
+                Call AppendViolationLabel(violationLabels, "ForbiddenBold")
+
+                Exit For
+            End If
+        Next charIndex
+
+        Call FlagParagraphViolation(paragraphRange, violationLabels)
+
+NextParagraph:
+    Next paragraphObject
+End Sub
+
+' ==========================================================
+' REFERENCES HEADING CHECK
+' ==========================================================
+
+Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
+                                        ByRef validationOutput As String)
+
+    Dim documentStory As Range
+    Dim paragraphObject As Paragraph
+    Dim paragraphRange As Range
+    Dim paragraphIndex As Long
+    Dim headingFound As Boolean
+
+    Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
+
+    For Each paragraphObject In documentStory.Paragraphs
+
+        paragraphIndex = paragraphIndex + 1
+        Set paragraphRange = paragraphObject.Range
+
+        Dim paragraphText As String
+        Dim styleName As String
+        Dim pageNumber As Long
+        Dim violationLabels As String
+
+        violationLabels = ""
+        paragraphText = Trim$(paragraphRange.text)
+
+                If LCase$(paragraphText) = LCase$(ReferencesHeadingText) Then
+
+            styleName = LCase$(paragraphObject.Style.NameLocal)
+            pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
+
+            If InStr(LCase$(styleName), "heading") = 0 _
+               And InStr(styleName, "heading") = 0 Then
+
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, _
+                                       "Heading 'References' must use a heading style.")
+
+                Call AppendViolationLabel(violationLabels, "WrongHeadingStyle")
+            End If
+
+            Call FlagParagraphViolation(paragraphRange, violationLabels)
+
+            headingFound = True
+            Exit For
+        End If
+    Next paragraphObject
+
+    If Not headingFound Then
+        Call AppendIssue(validationOutput, _
+            "References not found.")
+    End If
+End Sub
+
 
 
