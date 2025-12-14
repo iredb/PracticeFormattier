@@ -2,8 +2,8 @@ Attribute VB_Name = "Checker"
 Option Explicit
 
 Const MaxPreviewLength As Long = 80
-Const EnDashMarker As String = "– "
-Const ReferencesHeadingText As String = "Список литературы"
+Const EnDashMarker As String = "пїЅ "
+Const ReferencesHeadingText As String = "пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ"
 Const PageNumberArabic As Long = 0
 
 ' ==========================================================
@@ -262,6 +262,9 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
         Dim firstLineIndent As Single
         Dim isHeading As Boolean
         Dim violationLabels As String
+        Dim pictureCountInParagraph As Long
+        Dim isPageBreak As Boolean
+        Dim isCaption As Boolean
 
         violationLabels = ""
         paragraphText = paragraphRange.text
@@ -288,6 +291,9 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
         alignment = paragraphObject.alignment
         spacingRule = paragraphObject.LineSpacingRule
         firstLineIndent = paragraphObject.firstLineIndent
+        pictureCountInParagraph = paragraphObject.Range.InlineShapes.Count + paragraphObject.Range.ShapeRange.Count
+        isPageBreak = (Len(paragraphObject.Range.Text) = 2 And Asc(Left$(paragraphObject.Range.Text, 1)) = 12)
+        isCaption = (styleName = LCase$("РќР°Р·РІР°РЅРёРµ РѕР±СЉРµРєС‚Р°"))
 
         ' FONT NAME
         If InStr(LCase$(fontName), "times new roman") = 0 Then
@@ -309,16 +315,27 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
                                    paragraphText, "Line spacing must be 1.5.")
             Call AppendViolationLabel(violationLabels, "WrongSpacing")
         End If
-
-        ' JUSTIFICATION
-        If alignment <> wdAlignParagraphJustify Then
-            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
-                                   paragraphText, "Paragraph must be justified.")
-            Call AppendViolationLabel(violationLabels, "NotJustified")
-        End If
-
+        if Not isPageBreak Then
+            ' JUSTIFICATION TEXT
+            If alignment <> wdAlignParagraphJustify And pictureCountInParagraph = 0 And Not isCaption Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                    paragraphText, "Paragraph must be justified.")
+                Call AppendViolationLabel(violationLabels, "NotJustified")
+            End If
+            ' JUSTIFICATION PICTURE
+            If alignment <> wdAlignParagraphCenter And pictureCountInParagraph <> 0 Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                    paragraphText, "Picture must be centered.")
+                Call AppendViolationLabel(violationLabels, "NotCenteredPicture")
+            End If
+            If alignment <> wdAlignParagraphCenter And isCaption Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                    paragraphText, "Caption must be centered.")
+                Call AppendViolationLabel(violationLabels, "NotCenteredCaption")
+            End If
+        End if
         ' FIRST LINE INDENT
-        If Not isHeading Then
+        If Not isHeading And pictureCountInParagraph = 0 And Not isCaption Then
             If firstLineIndent <= 0 Then
                 Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
                                        paragraphText, "First-line indent is missing.")
@@ -399,9 +416,9 @@ Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
                 Call AppendViolationLabel(violationLabels, "BrokenList")
             End If
 
-            If Left$(paragraphText, 2) = "• " _
+            If Left$(paragraphText, 2) = "пїЅ " _
                Or Left$(paragraphText, 2) = "- " _
-               Or Left$(paragraphText, 3) = "— " _
+               Or Left$(paragraphText, 3) = "пїЅ " _
                Or Left$(paragraphText, 2) = ". " Then
 
                 Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
