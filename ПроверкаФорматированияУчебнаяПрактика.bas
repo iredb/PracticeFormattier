@@ -1,9 +1,8 @@
-Attribute VB_Name = "Checker"
 Option Explicit
 
 Const MaxPreviewLength As Long = 80
-Const EnDashMarker As String = "– "
-Const ReferencesHeadingText As String = "Ñïèñîê ëèòåðàòóðû"
+Const EnDashMarker As String = "â€“ "
+Const ReferencesHeadingText As String = "Ð¡ÐŸÐ˜Ð¡ÐžÐš Ð›Ð˜Ð¢Ð•Ð ÐÐ¢Ð£Ð Ð«"
 Const PageNumberArabic As Long = 0
 
 ' ==========================================================
@@ -80,6 +79,39 @@ End Sub
 ' ==========================================================
 ' UTILITIES
 ' ==========================================================
+
+Private Function ParagraphContainsPageBreak(ByVal paragraphRange As Range) As Boolean
+    ParagraphContainsPageBreak = InStr(paragraphRange.Text, Chr(12)) > 0
+End Function
+
+Private Function ParagraphContainsFormula(ByVal paragraphRange As Range) As Boolean
+    ParagraphContainsFormula = (paragraphRange.OMaths.Count > 0)
+End Function
+
+Private Function IsObjectCaption(ByVal paragraphObject As Paragraph) As Boolean
+    On Error Resume Next
+    IsObjectCaption = (paragraphObject.Style.BuiltIn = wdStyleCaption)
+    On Error GoTo 0
+End Function
+
+Private Function IsFigureCaption(ByVal paragraphObject As Paragraph) As Boolean
+
+    On Error Resume Next
+
+    If paragraphObject.Previous Is Nothing Then
+        IsFigureCaption = False
+        Exit Function
+    End If
+
+    If paragraphObject.Previous.Range.InlineShapes.Count > 0 Then
+        IsFigureCaption = True
+        Exit Function
+    End If
+
+    IsFigureCaption = False
+
+    On Error GoTo 0
+End Function
 
 Private Sub AppendIssue(ByRef validationOutput As String, ByVal message As String)
     If validationOutput <> "" Then validationOutput = validationOutput & vbCrLf
@@ -165,11 +197,11 @@ End Sub
 Private Sub CheckPageSetupParameters(ByVal targetDocument As Document, _
                                      ByRef validationOutput As String)
 
-    Dim pageSetupObject As PageSetup
+    Dim pageSetupObject As pageSetup
     Dim requiredMargin As Single
     Const marginTolerance As Single = 1
 
-    Set pageSetupObject = targetDocument.PageSetup
+    Set pageSetupObject = targetDocument.pageSetup
     requiredMargin = CentimetersToPoints(2)
 
     If pageSetupObject.PaperSize <> wdPaperA4 Then
@@ -197,8 +229,8 @@ End Sub
 Private Sub CheckPageNumbering(ByVal targetDocument As Document, _
                                ByRef validationOutput As String)
 
-    Dim documentSection As Section
-    Dim firstSection As Section
+    Dim documentSection As section
+    Dim firstSection As section
     Dim pageNumbersExist As Boolean
     Dim pageNumbersCollection As PageNumbers
 
@@ -218,7 +250,7 @@ Private Sub CheckPageNumbering(ByVal targetDocument As Document, _
         Exit Sub
     End If
 
-    If Not firstSection.PageSetup.DifferentFirstPageHeaderFooter Then
+    If Not firstSection.pageSetup.DifferentFirstPageHeaderFooter Then
         Call AppendIssue(validationOutput, _
             "First page must not show page number (DifferentFirstPageHeaderFooter).")
     End If
@@ -240,7 +272,7 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
                                           ByRef validationOutput As String)
 
     Dim documentStory As Range
-    Dim paragraphObject As Paragraph
+    Dim paragraphObject As paragraph
     Dim paragraphRange As Range
     Dim paragraphIndex As Long
 
@@ -266,12 +298,18 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
         violationLabels = ""
         paragraphText = paragraphRange.text
 
-        If Trim$(paragraphText) = "" Then GoTo NextParagraph
+        If ParagraphContainsPageBreak(paragraphRange) Then GoTo NextParagraph
+        If IsObjectCaption(paragraphObject) Then GoTo NextParagraph
+        If paragraphRange.InlineShapes.Count > 0 Then GoTo NextParagraph
+        If ParagraphContainsFormula(paragraphRange) Then GoTo NextParagraph
+        If IsFigureCaption(paragraphObject) Then GoTo NextParagraph
+
+        If Trim$(Replace(paragraphText, Chr(160), "")) = "" Then GoTo NextParagraph
 
         pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
         If pageNumber = 1 Then GoTo NextParagraph
 
-        If paragraphRange.Information(wdWithInTable) <> 0 Then GoTo NextParagraph
+        ' If paragraphRange.Information(wdWithInTable) <> 0 Then GoTo NextParagraph
 
         styleName = LCase$(paragraphObject.Style.NameLocal)
         isHeading = (InStr(LCase$(styleName), "heading") > 0) _
@@ -285,6 +323,7 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
 
         fontName = sampleTextRange.Font.Name
         fontSize = sampleTextRange.Font.size
+
         alignment = paragraphObject.alignment
         spacingRule = paragraphObject.LineSpacingRule
         firstLineIndent = paragraphObject.firstLineIndent
@@ -310,12 +349,22 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
             Call AppendViolationLabel(violationLabels, "WrongSpacing")
         End If
 
-        ' JUSTIFICATION
-        If alignment <> wdAlignParagraphJustify Then
-            Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
-                                   paragraphText, "Paragraph must be justified.")
-            Call AppendViolationLabel(violationLabels, "NotJustified")
+        If isHeading Then
+            If pageNumber = 2 Then
+                GoTo SkipJustificationCheck
+            End If
         End If
+
+        ' JUSTIFICATION
+        If Not (isHeading And pageNumber = 2) Then
+            If alignment <> wdAlignParagraphJustify Then
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                                       paragraphText, "Paragraph must be justified.")
+                Call AppendViolationLabel(violationLabels, "NotJustified")
+            End If
+        End If
+
+        SkipJustificationCheck:
 
         ' FIRST LINE INDENT
         If Not isHeading Then
@@ -341,7 +390,7 @@ Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
                                 ByRef validationOutput As String)
 
     Dim documentStory As Range
-    Dim paragraphObject As Paragraph
+    Dim paragraphObject As paragraph
     Dim paragraphRange As Range
     Dim paragraphIndex As Long
     Dim previousWasList As Boolean
@@ -358,10 +407,37 @@ Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
         Dim pageNumber As Long
         Dim violationLabels As String
         Dim isList As Boolean
+        Dim listType As Long
+        listType = paragraphObject.Range.ListFormat.ListType
 
         violationLabels = ""
-        paragraphText = Trim$(paragraphRange.text)
+        paragraphText = Trim$(Replace$(paragraphRange.Text, Chr(160), " "))
         pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
+        
+        If listType <> wdListNoNumbering Then
+
+            If listType = wdListSimpleNumbering _
+                Or listType = wdListOutlineNumbering Then
+
+                previousWasList = True
+                GoTo NextParagraph
+
+            Else
+                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
+                    paragraphText, _
+                    "Only numbered Word lists are allowed. Use en-dash text list instead.")
+
+                Call AppendViolationLabel(violationLabels, "ForbiddenWordList")
+                Call FlagParagraphViolation(paragraphRange, violationLabels)
+
+                previousWasList = True
+                GoTo NextParagraph
+            End If
+
+        End If
+
+        Dim firstChar As String
+        firstChar = Left$(paragraphText, 1)
 
         If pageNumber = 1 Then GoTo NextParagraph
 
@@ -376,7 +452,7 @@ Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
             GoTo NextParagraph
         End If
 
-        isList = (Left$(paragraphText, Len(EnDashMarker)) = EnDashMarker)
+        isList = (firstChar = ChrW(8211))
 
         If isList Then
 
@@ -393,16 +469,11 @@ Private Sub CheckDashStyleLists(ByVal targetDocument As Document, _
 
         Else
 
-            If previousWasList Then
-                Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
-                                       paragraphText, "List interrupted by normal paragraph.")
-                Call AppendViolationLabel(violationLabels, "BrokenList")
-            End If
-
-            If Left$(paragraphText, 2) = "• " _
-               Or Left$(paragraphText, 2) = "- " _
-               Or Left$(paragraphText, 3) = "— " _
-               Or Left$(paragraphText, 2) = ". " Then
+            If firstChar = "-" _
+                Or firstChar = "*" _
+                Or firstChar = "." _
+                Or firstChar = ChrW(149) _
+                Or firstChar = ChrW(8226) Then 
 
                 Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
                                        paragraphText, "Invalid list marker. Only en-dash is allowed.")
@@ -426,7 +497,7 @@ Private Sub CheckForbiddenBoldUsage(ByVal targetDocument As Document, _
                                     ByRef validationOutput As String)
 
     Dim documentStory As Range
-    Dim paragraphObject As Paragraph
+    Dim paragraphObject As paragraph
     Dim paragraphRange As Range
     Dim paragraphIndex As Long
 
@@ -445,6 +516,9 @@ Private Sub CheckForbiddenBoldUsage(ByVal targetDocument As Document, _
 
         violationLabels = ""
         paragraphText = Trim$(paragraphRange.text)
+
+        If ParagraphContainsFormula(paragraphRange) Then GoTo NextParagraph
+        If IsObjectCaption(paragraphObject) Then GoTo NextParagraph
 
         If paragraphText = "" Then GoTo NextParagraph
 
@@ -480,7 +554,7 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
                                         ByRef validationOutput As String)
 
     Dim documentStory As Range
-    Dim paragraphObject As Paragraph
+    Dim paragraphObject As paragraph
     Dim paragraphRange As Range
     Dim paragraphIndex As Long
     Dim headingFound As Boolean
@@ -499,8 +573,11 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
 
         violationLabels = ""
         paragraphText = Trim$(paragraphRange.text)
+        paragraphText = Replace$(paragraphText, Chr(160), " ")
+        paragraphText = Trim$(paragraphText)
 
-                If LCase$(paragraphText) = LCase$(ReferencesHeadingText) Then
+
+                If InStr(1, LCase$(paragraphText), LCase$(ReferencesHeadingText), vbTextCompare) > 0 Then
 
             styleName = LCase$(paragraphObject.Style.NameLocal)
             pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
@@ -527,6 +604,5 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
             "References not found.")
     End If
 End Sub
-
 
 
