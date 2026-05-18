@@ -1,8 +1,9 @@
 Option Explicit
 
 Const MaxPreviewLength As Long = 80
-Const ReferencesHeadingText As String = "Ð¡ÐŸÐ˜Ð¡ÐžÐš Ð›Ð˜Ð¢Ð•Ð ÐÐ¢Ð£Ð Ð«"
+Const ReferencesHeadingText As String = "ÑÏÈÑÎÊ ËÈÒÅÐÀÒÓÐÛ"
 Const PageNumberArabic As Long = 0
+Dim stopCheckingAfterReferences As Boolean
 
 ' ==========================================================
 ' ENTRY POINT
@@ -35,7 +36,7 @@ Public Sub ValidateReportFormatting()
         "Report Formatting Validation" & vbCrLf & _
         String(50, "-") & vbCrLf & vbCrLf & _
         "Source document: " & sourceDocument.Name & vbCrLf & _
-        "Validation date: " & Format(Now, "dd.mm.yyyy HH:nn") & vbCrLf
+        "Validation date: " & Format(Now, "dd.mm.yyyy HH:MM") & vbCrLf
 
     If validationOutput = "" Then
 
@@ -217,17 +218,16 @@ End Sub
 Private Sub CheckPageNumbering(ByVal targetDocument As Document, _
                                ByRef validationOutput As String)
 
-    Dim documentSection As section
-    Dim firstSection As section
+    Dim documentSection As Section
+    Dim firstSection As Section
     Dim pageNumbersExist As Boolean
     Dim pageNumbersCollection As PageNumbers
 
     Set firstSection = targetDocument.Sections(1)
 
     For Each documentSection In targetDocument.Sections
-        If documentSection.Footers(wdHeaderFooterPrimary).PageNumbers.count > 0 _
-           Or documentSection.Headers(wdHeaderFooterPrimary).PageNumbers.count > 0 Then
-
+        If documentSection.Footers(wdHeaderFooterPrimary).PageNumbers.Count > 0 _
+           Or documentSection.Headers(wdHeaderFooterPrimary).PageNumbers.Count > 0 Then
             pageNumbersExist = True
             Exit For
         End If
@@ -238,16 +238,17 @@ Private Sub CheckPageNumbering(ByVal targetDocument As Document, _
         Exit Sub
     End If
 
-    If Not firstSection.pageSetup.DifferentFirstPageHeaderFooter Then
+    If Not firstSection.PageSetup.DifferentFirstPageHeaderFooter Then
         Call AppendIssue(validationOutput, _
             "First page must not show page number (DifferentFirstPageHeaderFooter).")
     End If
 
     Set pageNumbersCollection = firstSection.Footers(wdHeaderFooterPrimary).PageNumbers
-
-    If pageNumbersCollection.count > 0 Then
-        If pageNumbersCollection.NumberStyle <> PageNumberArabic Then
-            Call AppendIssue(validationOutput, "Page numbers must be Arabic numerals.")
+    If Not pageNumbersCollection Is Nothing Then   ' <--- ãëàâíîå èñïðàâëåíèå
+        If pageNumbersCollection.Count > 0 Then
+            If pageNumbersCollection.NumberStyle <> PageNumberArabic Then
+                Call AppendIssue(validationOutput, "Page numbers must be Arabic numerals.")
+            End If
         End If
     End If
 End Sub
@@ -280,6 +281,7 @@ Private Sub CheckParagraphFormattingRules(ByVal targetDocument As Document, _
     paragraphIndex = 0
 
     For Each currentParagraph In mainTextStoryRange.Paragraphs
+        If stopCheckingAfterReferences Then Exit Sub
         paragraphIndex = paragraphIndex + 1
         Set paragraphRange = currentParagraph.Range
         violationLabelsString = ""
@@ -402,7 +404,7 @@ Private Sub CheckForbiddenBoldUsage(ByVal targetDocument As Document, _
     Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
 
     For Each paragraphObject In documentStory.Paragraphs
-
+        If stopCheckingAfterReferences Then Exit Sub
         paragraphIndex = paragraphIndex + 1
         Set paragraphRange = paragraphObject.Range
 
@@ -414,7 +416,9 @@ Private Sub CheckForbiddenBoldUsage(ByVal targetDocument As Document, _
 
         violationLabels = ""
         paragraphText = Trim$(paragraphRange.text)
-
+        If IsObjectCaption(paragraphObject) Then GoTo NextParagraph
+        If IsFigureCaption(paragraphObject) Then GoTo NextParagraph
+        If LCase(paragraphObject.Style.NameLocal) = "caption" Then GoTo NextParagraph
         If ParagraphContainsFormula(paragraphRange) Then GoTo NextParagraph
         If IsObjectCaption(paragraphObject) Then GoTo NextParagraph
 
@@ -459,7 +463,7 @@ Private Sub CheckFiguresAndTables(ByVal targetDocument As Document, _
     Dim pageNum As Long
     Dim captionText As String
     Dim violationLabels As String
-
+    If stopCheckingAfterReferences Then Exit Sub
     ' Ïðîâåðêà ðèñóíêîâ
     For Each rngStory In targetDocument.StoryRanges
         For Each shp In rngStory.InlineShapes
@@ -520,7 +524,7 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
                                         ByRef validationOutput As String)
 
     Dim documentStory As Range
-    Dim paragraphObject As paragraph
+    Dim paragraphObject As Paragraph
     Dim paragraphRange As Range
     Dim paragraphIndex As Long
     Dim headingFound As Boolean
@@ -528,7 +532,6 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
     Set documentStory = targetDocument.StoryRanges(wdMainTextStory)
 
     For Each paragraphObject In documentStory.Paragraphs
-
         paragraphIndex = paragraphIndex + 1
         Set paragraphRange = paragraphObject.Range
 
@@ -538,36 +541,32 @@ Private Sub CheckReferencesHeadingStyle(ByVal targetDocument As Document, _
         Dim violationLabels As String
 
         violationLabels = ""
-        paragraphText = Trim$(paragraphRange.text)
+        paragraphText = Trim$(paragraphRange.Text)
         paragraphText = Replace$(paragraphText, Chr(160), " ")
         paragraphText = Trim$(paragraphText)
 
+        If InStr(1, paragraphText, ReferencesHeadingText, vbTextCompare) > 0 Then
 
-                If InStr(1, LCase$(paragraphText), LCase$(ReferencesHeadingText), vbTextCompare) > 0 Then
-
-            styleName = LCase$(paragraphObject.Style.NameLocal)
+            styleName = LCase(paragraphObject.Style.NameLocal)
             pageNumber = paragraphRange.Information(wdActiveEndAdjustedPageNumber)
 
-            If InStr(LCase$(styleName), "heading") = 0 _
-               And InStr(styleName, "heading") = 0 Then
-
+            If InStr(styleName, "heading") = 0 Then
                 Call AddParagraphIssue(validationOutput, pageNumber, paragraphIndex, _
-                                       paragraphText, _
-                                       "Heading 'References' must use a heading style.")
-
+                                       paragraphText, "Heading 'References' must use a heading style.")
                 Call AppendViolationLabel(violationLabels, "WrongHeadingStyle")
             End If
 
             Call FlagParagraphViolation(paragraphRange, violationLabels)
-
             headingFound = True
+            
+            stopCheckingAfterReferences = True
+            
             Exit For
         End If
     Next paragraphObject
 
     If Not headingFound Then
-        Call AppendIssue(validationOutput, _
-            "References not found.")
+        Call AppendIssue(validationOutput, "References heading not found.")
     End If
 End Sub
 
